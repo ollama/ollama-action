@@ -24,6 +24,7 @@ export async function run(env, event, review = runPi) {
   let type = env.REVIEW_TYPE || 'code'
   if (!['code', 'security'].includes(type)) throw new Error('Set review to code or security.')
   let number
+  let allowFork = false
   if (env.GITHUB_EVENT_NAME === 'pull_request') {
     number = event.number
   } else if (env.GITHUB_EVENT_NAME === 'issue_comment') {
@@ -34,6 +35,8 @@ export async function run(env, event, review = runPi) {
     const login = encodeURIComponent(event.comment.user.login)
     const { permission } = await github('/collaborators/' + login + '/permission')
     if (!['admin', 'write'].includes(permission)) return 'skipped'
+    // Only a writer on the base repository can request a fork's diff.
+    allowFork = true
     number = event.issue.number
   } else {
     throw new Error('Use this action on pull_request or issue_comment events.')
@@ -41,8 +44,8 @@ export async function run(env, event, review = runPi) {
 
   const path = '/pulls/' + number
   const pr = await github(path)
-  const eligible = p => p.state === 'open' && !p.draft && p.head.repo?.full_name === repo &&
-    p.user.type !== 'Bot'
+  const eligible = p => p.state === 'open' && !p.draft && p.user.type !== 'Bot' &&
+    p.head.repo?.full_name && (allowFork || p.head.repo.full_name === repo)
   if (!eligible(pr)) return 'skipped'
   const sha = pr.head.sha
   if (event.pull_request && event.pull_request.head.sha !== sha) return 'stale'
@@ -71,16 +74,22 @@ export async function run(env, event, review = runPi) {
   const input = reviewRequest(env, text, type)
   const comments = parseComments(await review(input), locations)
   if (!await current()) return 'stale'
-  if (!comments.length) return 'clean'
-
-  const title = type === 'security' ? 'Ollama security review' : 'Ollama'
-  await github(path + '/reviews', {
-    commit_id: sha,
-    event: 'COMMENT',
-    body: marker + '\n**' + title + '** · `' + input.model + '`',
-    comments,
-  })
-  return 'posted'
+  if (comments.length) {
+    const title = type === 'security' ? 'Ollama security review' : 'Ollama'
+    await github(path + '/reviews', {
+      commit_id: sha,
+      event: 'COMMENT',
+      body: marker + '\n**' + title + '** · `' + input.model + '`',
+      comments,
+    })
+  }
+  if (env.GITHUB_STEP_SUMMARY) {
+    const count = comments.length
+    const result = count ? count + (count === 1 ? ' comment' : ' comments') : 'No findings'
+    await appendFile(env.GITHUB_STEP_SUMMARY,
+      `**Ollama ${type} review** for #${number} · \`${input.model}\` · ${result}\n`)
+  }
+  return comments.length ? 'posted' : 'clean'
 }
 
 if (import.meta.main) {

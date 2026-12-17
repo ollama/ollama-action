@@ -2,7 +2,7 @@ name: Ollama review
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, synchronize]
   issue_comment:
     types: [created]
 
@@ -21,7 +21,10 @@ jobs:
        github.event.comment.user.type != 'Bot' &&
        (github.event.comment.body == '@ollama review' || github.event.comment.body == '@ollama security'))
     runs-on: ubuntu-latest
-    concurrency: ollama-${{ github.event.comment.body == '@ollama security' && 'security' || 'review' }}-${{ github.event.pull_request.number || github.event.issue.number }}
+    concurrency:
+      group: ollama-${{ github.event.comment.body == '@ollama security' && 'security' || 'review' }}-${{ github.event.pull_request.number || github.event.issue.number }}
+      # The action checks comment permissions after the job starts.
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: ollama/ollama-action@v1
         with:

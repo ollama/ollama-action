@@ -39,11 +39,13 @@ For automatic reviews, give your job `pull-requests: write` permission and add t
 
 </details>
 
-## Request a review
+## How reviews work
 
-The [starter workflow](examples/ollama.yml) runs a code review when you open or reopen a pull request, or mark it ready for review. Security reviews are optional.
+The [starter workflow](examples/ollama.yml) reviews pull requests when you open or reopen them, mark them ready for review, or push new commits. A new push cancels the previous code review if it's still running.
 
-Anyone with write access can also request a review by posting one of these comments.
+Ollama leaves inline comments without blocking the merge. If it finds nothing, you'll see **No findings** in the Actions summary. Security reviews are optional.
+
+Anyone with write access can request a review by posting one of these comments on the PR. For pull requests from forks, this is the only way to start a review.
 
 | Comment | Action |
 | --- | --- |
@@ -81,7 +83,7 @@ The action sends the diff, filenames, and review instructions to [Ollama Cloud](
 <details>
 <summary>Review limits and action status</summary>
 
-The action skips drafts, forks, bot-authored pull requests, binary files, and metadata-only changes. To review every push, add `synchronize` to the `pull_request` event types in [ollama.yml](examples/ollama.yml).
+The action skips drafts, bot-authored pull requests, binary files, and metadata-only changes. To skip automatic reviews on new commits, remove `synchronize` from [ollama.yml](examples/ollama.yml).
 
 The step fails if GitHub returns an incomplete patch, the pull request exceeds 100 files or 60,000 bytes of annotated diff, or the model returns an invalid response.
 

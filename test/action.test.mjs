@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { run } from '../index.mjs'
 import { buildDiff, reviewRequest, parseComments } from '../review.mjs'
@@ -85,7 +88,7 @@ test('the cloud endpoint is fixed and requires a key and valid model name', () =
   assert.throws(() => reviewRequest({ ...env, OLLAMA_MODEL: '--bad' }, ''), /Invalid model/)
 })
 
-test('draft, fork, bot and closed requests never reach the model', async t => {
+test('automatic reviews skip drafts, forks, bots and closed requests', async t => {
   let current
   const calls = mockGitHub(t, { ['GET ' + pull]: () => current })
   for (const patch of [{ draft: true }, { head: { repo: { full_name: 'fork/repo' } } },
@@ -114,6 +117,53 @@ test('only the exact PR command from a writer triggers a review', async t => {
   assert.equal(calls.length, 1)
   permission = 'write'
   assert.equal(await onComment(command), 'posted')
+})
+
+test('only a base repository writer can request reviews on a fork', async t => {
+  const fork = { ...pr, head: { sha: 'fork-sha', repo: { full_name: 'dev/repo' } } }
+  let current = fork
+  let permission = 'read'
+  const calls = mockGitHub(t, {
+    ['GET ' + pull]: () => current,
+    ['GET ' + github + '/collaborators/dev/permission']: () => ({ permission }),
+  })
+  const request = (body, review = assert.fail) => run({ ...env, GITHUB_EVENT_NAME: 'issue_comment' }, {
+    action: 'created', issue: { number: 42, pull_request: {} }, comment: { user: { login: 'dev' }, body },
+  }, review)
+
+  assert.equal(await request('@ollama review'), 'skipped')
+  assert.equal(await request('@ollama security'), 'skipped')
+  assert.ok(calls.every(c => c.url.endsWith('/permission')))
+
+  permission = 'write'
+  assert.equal(await request('@ollama review', () => answer()), 'posted')
+  assert.equal(await request('@ollama security', () => answer()), 'posted')
+  const posts = calls.filter(c => c.method === 'POST')
+  assert.equal(posts.length, 2)
+  assert.ok(posts.every(c => c.body.commit_id === 'fork-sha' && c.body.event === 'COMMENT'))
+
+  current = { ...fork, head: { sha: 'fork-sha', repo: null } }
+  assert.equal(await request('@ollama review'), 'skipped')
+  current = fork
+  assert.equal(await request('@ollama review', () => {
+    current = { ...fork, head: { ...fork.head, sha: 'new' } }
+    return answer()
+  }), 'stale')
+  assert.equal(calls.filter(c => c.method === 'POST').length, 2)
+})
+
+test('the Actions summary reports completed reviews without exposing code or findings', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ollama-summary-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'summary')
+  const workflow = { ...env, GITHUB_STEP_SUMMARY: file }
+  const calls = mockGitHub(t)
+  assert.equal(await run(workflow, { ...event, action: 'synchronize' }, () => answer([])), 'clean')
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0)
+  assert.equal(await run({ ...workflow, REVIEW_TYPE: 'security' }, event, () => answer()), 'posted')
+  assert.equal(await readFile(file, 'utf8'),
+    '**Ollama code review** for #42 · `deepseek-v4.1-flash:1214` · No findings\n' +
+    '**Ollama security review** for #42 · `glm-5.4` · 1 comment\n')
 })
 
 test('security reviews use GLM-5.4 and deduplicate separately from code reviews', async t => {
