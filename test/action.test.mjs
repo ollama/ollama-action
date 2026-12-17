@@ -18,7 +18,7 @@ const pr = {
   base: { sha: 'def' }, user: { login: 'dev' },
 }
 const event = { number: 42, pull_request: pr }
-const approving = { ...env, APPROVE_ON_CLEAN: 'true' }
+const approving = { ...env, APPROVE: 'true' }
 const commentEnv = { ...env, GITHUB_EVENT_NAME: 'issue_comment' }
 const commentEvent = body => ({
   action: 'created', issue: { number: 42, pull_request: {} },
@@ -93,6 +93,7 @@ test('a clean review stays quiet by default', async t => {
     return answer([])
   })
   assert.equal(status, 'clean')
+  assert.equal(await run({ ...env, APPROVE: 'false' }, event, () => answer([])), 'clean')
   assert.ok(!calls.some(c => c.method === 'POST'))
 })
 
@@ -116,7 +117,7 @@ test('comment commands never approve a PR, even with approvals enabled', async t
   for (const repo of ['org/repo', 'outside/fork']) {
     current = { ...pr, head: { ...pr.head, repo: { full_name: repo } } }
     for (const command of ['@ollama review', '@ollama security']) {
-      const request = { ...commentEnv, APPROVE_ON_CLEAN: 'true' }
+      const request = { ...commentEnv, APPROVE: 'true' }
       assert.equal(await run(request, commentEvent(command), () => answer([])), 'clean')
     }
   }

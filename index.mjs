@@ -94,7 +94,7 @@ export async function run(env, event, review = runPi) {
       body: '',
       comments: comments.map(c => ({ ...c, body: marker + '\n\n' + c.body })),
     })
-  } else if (env.APPROVE_ON_CLEAN === 'true' && env.GITHUB_EVENT_NAME === 'pull_request' && !approved) {
+  } else if (env.APPROVE === 'true' && env.GITHUB_EVENT_NAME === 'pull_request' && !approved) {
     await github(path + '/reviews', { commit_id: sha, event: 'APPROVE' })
   }
   if (env.GITHUB_STEP_SUMMARY) {
