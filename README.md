@@ -15,7 +15,7 @@ gh secret set OLLAMA_API_KEY
 In an existing `pull_request` workflow, add this step to a dedicated job with `pull-requests: write` permission. Keep the job separate from steps that run PR code.
 
 ```yaml
-- uses: ollama/ollama-action@80995d2078ac820b9ca97ca255228c4a50029e56
+- uses: ollama/ollama-action@6b81f22d17f1c97ea774f0e5936443237da04510
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -40,14 +40,16 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: ollama/ollama-action@80995d2078ac820b9ca97ca255228c4a50029e56
+      - uses: ollama/ollama-action@6b81f22d17f1c97ea774f0e5936443237da04510
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
 
 ## How reviews work
 
-The starter workflow runs one code review when you open or reopen a PR, mark it ready for review, or push new commits. Ollama leaves inline comments or reports **No findings** in the Actions summary.
+The starter workflow runs one code review when you open or reopen a PR, mark it ready for review, or push new commits.
+
+Ollama comments directly on the lines it flags. If it finds no issues, it leaves a friendly “Looks good to me 👍” comment. This doesn't count as a GitHub approval.
 
 Anyone with write access can request a review in a PR comment. Security reviews and reviews of PRs from forks run only on request.
 
@@ -60,15 +62,15 @@ GitHub starts a job for every new issue or PR comment. Ollama ignores unrelated 
 
 ## Customize reviews
 
-Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to customize automatic reviews and `@ollama review`.
+Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to customize automatic reviews and `@ollama review`. Set `comment_on_clean: false` to stay quiet when there are no findings.
 
 <details>
 <summary>Run security reviews automatically</summary>
 
-Replace the original step with this one to use the same model and prompt as `@ollama security`. To run both reviews, add it as a second step in the [automatic review workflow](examples/review.yml).
+Replace the original step with this one to use the same model and prompt as `@ollama security`.
 
 ```yaml
-- uses: ollama/ollama-action@80995d2078ac820b9ca97ca255228c4a50029e56
+- uses: ollama/ollama-action@6b81f22d17f1c97ea774f0e5936443237da04510
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     model: glm-5.4
@@ -76,6 +78,8 @@ Replace the original step with this one to use the same model and prompt as `@ol
       Report only security and privacy issues introduced by this change.
       Check permissions, isolation between users, and private data in logs or responses.
 ```
+
+To run [both reviews](examples/review-and-security.yml), use the combined workflow. It posts one thumbs-up when both reviews are clean.
 
 </details>
 
@@ -96,7 +100,7 @@ The step fails if GitHub returns an incomplete patch, the pull request exceeds 1
 | `clean` | Ollama found no issues to report. |
 | `skipped` | The request wasn't eligible or there were no text changes to review. |
 | `stale` | The PR changed before the action could post. |
-| `already-reviewed` | The same model and prompt already produced comments on this commit. |
+| `already-reviewed` | The same model and prompt already posted a review on this commit. |
 
 </details>
 
