@@ -11,7 +11,6 @@ jobs:
   review:
     if: >-
       github.event.issue.pull_request &&
-      github.event.comment.user.type != 'Bot' &&
       (github.event.comment.body == '@ollama review' || github.event.comment.body == '@ollama security')
     concurrency: ollama-${{ github.event.comment.body == '@ollama security' && 'security' || 'review' }}-${{ github.event.issue.number }}
     runs-on: ubuntu-latest

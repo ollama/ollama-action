@@ -43,9 +43,9 @@ For automatic reviews, give your job `pull-requests: write` permission and add t
 
 The [starter workflow](examples/ollama.yml) reviews pull requests when you open or reopen them, mark them ready for review, or push new commits. A new push cancels the previous code review if it's still running.
 
-Ollama leaves inline comments without blocking the merge. If it finds nothing, you'll see **No findings** in the Actions summary. Security reviews are optional.
+Ollama leaves inline comments without blocking the merge. If it finds nothing, you'll see **No findings** in the Actions summary.
 
-Anyone with write access can request a review by posting one of these comments on the PR. For pull requests from forks, this is the only way to start a review.
+If you have write access, you can post either comment on a PR. PRs from forks are reviewed only on request.
 
 | Comment | Action |
 | --- | --- |
@@ -54,24 +54,20 @@ Anyone with write access can request a review by posting one of these comments o
 
 ## Customize your reviews
 
-To run both reviews automatically, add a second step to the starter workflow.
+Automatic reviews and `@ollama review` check for bugs and regressions by default. Use `model` to choose a [cloud model](https://ollama.com/search?c=cloud) and `prompt` to change what Ollama looks for.
+
+`@ollama security` always uses [GLM-5.4](https://ollama.com/library/glm-5.4) with the prompt below. To run it automatically alongside the code review, add this step to the starter workflow.
 
 ```yaml
-- uses: ollama/ollama-action@v1
+- name: Security review
   if: github.event_name == 'pull_request'
+  uses: ollama/ollama-action@v1
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
-    review: security
-```
-
-You can also change the [model](https://ollama.com/search?c=cloud) or tell Ollama what to look for.
-
-```yaml
-- uses: ollama/ollama-action@v1
-  with:
-    ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
-    model: inkling-2-small
-    prompt: Check that cancelling a request stops any background work it started.
+    model: glm-5.4
+    prompt: |
+      Report only security and privacy issues introduced by this change.
+      Check permissions, isolation between users, and private data in logs or responses.
 ```
 
 If you only need one way to start reviews, use [automatic reviews only](examples/review.yml) or [reviews by comment only](examples/on-demand.yml).
@@ -93,7 +89,7 @@ The step fails if GitHub returns an incomplete patch, the pull request exceeds 1
 | `clean` | Ollama found no issues to report. |
 | `skipped` | The request wasn't eligible or there were no text changes to review. |
 | `stale` | The PR changed before the action could post. |
-| `already-reviewed` | This review type already posted findings on this commit. |
+| `already-reviewed` | The same model and prompt already produced comments on this commit. |
 
 </details>
 

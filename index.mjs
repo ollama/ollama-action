@@ -1,6 +1,7 @@
+import { hash } from 'node:crypto'
 import { appendFile, readFile } from 'node:fs/promises'
 import { runPi } from './pi.mjs'
-import { buildDiff, reviewRequest, parseComments } from './review.mjs'
+import { buildDiff, reviewConfig, parseComments } from './review.mjs'
 
 async function request(url, token, body) {
   const response = await fetch(url, {
@@ -21,16 +22,15 @@ export async function run(env, event, review = runPi) {
   const api = (env.GITHUB_API_URL || 'https://api.github.com') + '/repos/' + repo
   const github = (path, body) => request(api + path, token, body)
 
-  let type = env.REVIEW_TYPE || 'code'
-  if (!['code', 'security'].includes(type)) throw new Error('Set review to code or security.')
   let number
   let allowFork = false
+  let security = false
   if (env.GITHUB_EVENT_NAME === 'pull_request') {
     number = event.number
   } else if (env.GITHUB_EVENT_NAME === 'issue_comment') {
     if (!event.issue.pull_request || event.action !== 'created' || event.comment.user?.type === 'Bot') return 'skipped'
     const command = event.comment.body.trim().toLowerCase()
-    if (command === '@ollama security') type = 'security'
+    if (command === '@ollama security') security = true
     else if (command !== '@ollama review') return 'skipped'
     const login = encodeURIComponent(event.comment.user.login)
     const { permission } = await github('/collaborators/' + login + '/permission')
@@ -51,8 +51,10 @@ export async function run(env, event, review = runPi) {
   if (event.pull_request && event.pull_request.head.sha !== sha) return 'stale'
   if (pr.changed_files > 100) throw new Error('Split the PR into at most 100 files per review.')
 
-  // A security review can follow a general review on the same commit.
-  const marker = type === 'security' ? '<!-- ollama/ollama-action:security -->' : '<!-- ollama/ollama-action -->'
+  // Distinguish reviews of the same commit without publishing the prompt.
+  const config = reviewConfig(env, security)
+  const key = hash('sha256', config.model + '\n' + config.prompt)
+  const marker = `<!-- ollama/ollama-action:${key} -->`
   for (let page = 1; ; page++) {
     const reviews = await github(path + '/reviews?per_page=100&page=' + page)
     if (reviews.some(r => r.commit_id === sha && r.user?.login === 'github-actions[bot]' &&
@@ -71,15 +73,14 @@ export async function run(env, event, review = runPi) {
   const { text, locations } = buildDiff(files)
   if (!text) return 'skipped'
 
-  const input = reviewRequest(env, text, type)
-  const comments = parseComments(await review(input), locations)
+  const comments = parseComments(await review({ ...config, diff: text }), locations)
   if (!await current()) return 'stale'
+  const title = security ? 'Ollama security review' : 'Ollama review'
   if (comments.length) {
-    const title = type === 'security' ? 'Ollama security review' : 'Ollama'
     await github(path + '/reviews', {
       commit_id: sha,
       event: 'COMMENT',
-      body: marker + '\n**' + title + '** · `' + input.model + '`',
+      body: marker + '\n**' + title + '** · `' + config.model + '`',
       comments,
     })
   }
@@ -87,7 +88,7 @@ export async function run(env, event, review = runPi) {
     const count = comments.length
     const result = count ? count + (count === 1 ? ' comment' : ' comments') : 'No findings'
     await appendFile(env.GITHUB_STEP_SUMMARY,
-      `**Ollama ${type} review** for #${number} · \`${input.model}\` · ${result}\n`)
+      `**${title}** for #${number} · \`${config.model}\` · ${result}\n`)
   }
   return comments.length ? 'posted' : 'clean'
 }

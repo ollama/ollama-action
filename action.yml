@@ -9,13 +9,10 @@ inputs:
   ollama_api_key:
     description: Ollama API key.
     required: true
-  review:
-    description: Choose code for a general review or security for security and privacy only.
-    default: code
   model:
-    description: Ollama model. Defaults to deepseek-v4.1-flash:1214 for code and glm-5.4 for security.
+    description: Ollama model. Defaults to deepseek-v4.1-flash:1214.
   prompt:
-    description: Additional review instructions, such as which regressions to look for.
+    description: What Ollama should look for. Defaults to bugs and regressions.
 
 outputs:
   status:
@@ -43,6 +40,5 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         OLLAMA_API_KEY: ${{ inputs.ollama_api_key }}
         OLLAMA_MODEL: ${{ inputs.model }}
-        REVIEW_TYPE: ${{ inputs.review }}
         REVIEW_PROMPT: ${{ inputs.prompt }}
       run: node index.mjs
