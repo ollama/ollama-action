@@ -3,6 +3,8 @@ import { appendFile, readFile } from 'node:fs/promises'
 import { runPi } from './pi.mjs'
 import { buildDiff, reviewConfig, parseComments } from './review.mjs'
 
+const logo = '<img src="https://avatars.githubusercontent.com/u/151674099?v=4" alt="Ollama" width="20" height="20" align="absmiddle">'
+
 async function request(url, token, body) {
   const response = await fetch(url, {
     method: body ? 'POST' : 'GET',
@@ -57,8 +59,15 @@ export async function run(env, event, review = runPi) {
   const marker = `<!-- ollama/ollama-action:${key} -->`
   for (let page = 1; ; page++) {
     const reviews = await github(path + '/reviews?per_page=100&page=' + page)
-    if (reviews.some(r => r.commit_id === sha && r.user?.login === 'github-actions[bot]' &&
-        r.body?.startsWith(marker))) return 'already-reviewed'
+    for (const previous of reviews) {
+      if (previous.commit_id !== sha || previous.user?.login !== 'github-actions[bot]') continue
+      if (previous.body?.startsWith(marker)) return 'already-reviewed'
+      // Inline-only reviews carry the marker in their comments, without a summary card.
+      if (!previous.body) {
+        const notes = await github(path + '/reviews/' + previous.id + '/comments')
+        if (notes.some(note => note.body?.startsWith(marker))) return 'already-reviewed'
+      }
+    }
     if (reviews.length < 100) break
   }
 
@@ -75,16 +84,23 @@ export async function run(env, event, review = runPi) {
 
   const comments = parseComments(await review({ ...config, diff: text }), locations)
   if (!await current()) return 'stale'
-  const title = security ? 'Ollama security review' : 'Ollama review'
+  const message = body => marker + '\n\n' + logo + ' ' + body
   if (comments.length) {
     await github(path + '/reviews', {
       commit_id: sha,
       event: 'COMMENT',
-      body: marker + '\n**' + title + '** · `' + config.model + '`',
-      comments,
+      body: '',
+      comments: comments.map(c => ({ ...c, body: message(c.body) })),
+    })
+  } else if (env.COMMENT_ON_CLEAN !== 'false') {
+    await github(path + '/reviews', {
+      commit_id: sha,
+      event: 'COMMENT',
+      body: message(security ? 'No security issues found. 👍' : 'Looks good to me 👍'),
     })
   }
   if (env.GITHUB_STEP_SUMMARY) {
+    const title = security ? 'Ollama security review' : 'Ollama review'
     const count = comments.length
     const result = count ? count + (count === 1 ? ' comment' : ' comments') : 'No findings'
     await appendFile(env.GITHUB_STEP_SUMMARY,

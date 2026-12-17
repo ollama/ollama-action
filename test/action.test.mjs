@@ -60,7 +60,7 @@ function mockGitHub(t, overrides = {}) {
   return calls
 }
 
-test('cloud passes only review inputs to the harness and posts one advisory review', async t => {
+test('findings appear inline with the Ollama logo and no review summary', async t => {
   const calls = mockGitHub(t)
   const status = await run({ ...env, REVIEW_PROMPT: 'Check edge cases.' }, event, input => {
     assert.equal(input.host, 'https://ollama.com')
@@ -75,13 +75,17 @@ test('cloud passes only review inputs to the harness and posts one advisory revi
   const posts = calls.filter(c => c.method === 'POST')
   assert.equal(posts.length, 1)
   const post = posts[0].body
-  assert.match(post.body, /deepseek-v4\.1-flash:1214/)
+  assert.equal(post.body, '')
+  assert.doesNotMatch(JSON.stringify(post), /Ollama review|deepseek|Check edge cases/)
   assert.equal(post.event, 'COMMENT')
   assert.equal(post.commit_id, pr.head.sha)
-  assert.deepEqual(post.comments, [{ path: 'fib.py', line: 2, side: 'RIGHT', body: finding.body }])
+  const [{ body, ...location }] = post.comments
+  assert.deepEqual(location, { path: 'fib.py', line: 2, side: 'RIGHT' })
+  assert.match(body, /<img src="https:\/\/avatars\.githubusercontent\.com\/u\/151674099\?v=4" alt="Ollama"/)
+  assert.ok(body.endsWith(finding.body))
 })
 
-test('a custom cloud model stays quiet on a clean diff', async t => {
+test('a clean review leaves a friendly comment without formally approving the PR', async t => {
   const calls = mockGitHub(t)
   const status = await run({ ...env, OLLAMA_MODEL: 'inkling-2-small:cloud' }, event, input => {
     assert.equal(input.host, 'https://ollama.com')
@@ -89,7 +93,21 @@ test('a custom cloud model stays quiet on a clean diff', async t => {
     return answer([])
   })
   assert.equal(status, 'clean')
-  assert.ok(!calls.some(c => c.method === 'POST'))
+  const posts = calls.filter(c => c.method === 'POST')
+  assert.equal(posts.length, 1)
+  const post = posts[0].body
+  assert.equal(post.event, 'COMMENT')
+  assert.equal(post.commit_id, pr.head.sha)
+  assert.match(post.body, /alt="Ollama".*> Looks good to me 👍$/)
+  assert.doesNotMatch(post.body, /inkling|Ollama review/)
+  assert.equal(post.comments, undefined)
+})
+
+test('a security command limits its clean verdict to security', async t => {
+  const calls = mockGitHub(t, { ['GET ' + github + '/collaborators/dev/permission']: { permission: 'write' } })
+  assert.equal(await run(commentEnv, commentEvent('@ollama security'), () => answer([])), 'clean')
+  assert.match(calls.at(-1).body.body, /No security issues found. 👍$/)
+  assert.equal(calls.at(-1).body.event, 'COMMENT')
 })
 
 test('the cloud endpoint is fixed and requires a key and valid model name', () => {
@@ -150,13 +168,15 @@ test('review uses the workflow settings and security runs independently on the s
   const calls = mockGitHub(t, {
     ['GET ' + github + '/collaborators/dev/permission']: { permission: 'write' },
     ['GET ' + pull + '/reviews?per_page=100&page=1']: reviews,
+    ['GET ' + pull + '/reviews/1/comments']: () => reviews[0].comments,
+    ['GET ' + pull + '/reviews/2/comments']: () => reviews[1].comments,
   })
   const workflow = { ...commentEnv, OLLAMA_MODEL: 'inkling-2-small', REVIEW_PROMPT: 'Check for races.' }
   const review = t.mock.fn(() => answer())
   for (const body of ['@ollama review', '@ollama security']) {
     const command = commentEvent(body)
     assert.equal(await run(workflow, command, review), 'posted')
-    reviews.push({ ...calls.at(-1).body, user: { login: 'github-actions[bot]' } })
+    reviews.push({ ...calls.at(-1).body, id: reviews.length + 1, user: { login: 'github-actions[bot]' } })
     assert.equal(await run(workflow, command, assert.fail), 'already-reviewed')
   }
   assert.equal(review.mock.callCount(), 2)
@@ -166,7 +186,8 @@ test('review uses the workflow settings and security runs independently on the s
   assert.equal(security.model, 'glm-5.4')
   assert.match(security.prompt, /only security and privacy issues/)
   assert.doesNotMatch(security.prompt, /Check for races|Check correctness/)
-  assert.match(reviews[1].body, /Ollama security review.*glm-5\.4/)
+  assert.equal(reviews[1].body, '')
+  assert.doesNotMatch(reviews[1].comments[0].body, /Ollama security review|glm-5\.4/)
 })
 
 test('only a base repository writer can request reviews on a fork', async t => {
@@ -204,22 +225,23 @@ test('the Actions summary reports completed reviews without exposing code or fin
   const dir = await mkdtemp(join(tmpdir(), 'ollama-summary-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, 'summary')
-  const workflow = { ...env, GITHUB_STEP_SUMMARY: file }
+  const workflow = { ...env, GITHUB_STEP_SUMMARY: file, COMMENT_ON_CLEAN: 'false' }
   const calls = mockGitHub(t, { ['GET ' + github + '/collaborators/dev/permission']: { permission: 'admin' } })
   assert.equal(await run(workflow, { ...event, action: 'synchronize' }, () => answer([])), 'clean')
   assert.equal(calls.filter(c => c.method === 'POST').length, 0)
   assert.equal(await run({ ...workflow, ...commentEnv }, commentEvent('@ollama security'), () => answer()), 'posted')
+  assert.equal(calls.filter(c => c.method === 'POST').length, 1)
   assert.equal(await readFile(file, 'utf8'),
     '**Ollama review** for #42 · `deepseek-v4.1-flash:1214` · No findings\n' +
     '**Ollama security review** for #42 · `glm-5.4` · 1 comment\n')
 })
 
-test('each model and prompt can post once per commit without revealing instructions', async t => {
+test('clean reviews post once per commit and configuration without revealing instructions', async t => {
   const reviews = []
   const calls = mockGitHub(t, { ['GET ' + pull + '/reviews?per_page=100&page=1']: reviews })
   const custom = { ...env, OLLAMA_MODEL: 'glm-5.4', REVIEW_PROMPT: 'Only report security issues.' }
   for (const config of [env, { ...env, OLLAMA_MODEL: 'glm-5.4' }, custom]) {
-    assert.equal(await run(config, event, () => answer()), 'posted')
+    assert.equal(await run(config, event, () => answer([])), 'clean')
     const { body } = calls.at(-1)
     assert.doesNotMatch(body.body, /Only report security issues/)
     reviews.push({ ...body, user: { login: 'github-actions[bot]' } })
@@ -249,7 +271,7 @@ test('a prior review by the Actions bot skips inference, even on a second page',
     ['GET ' + pull + '/reviews?per_page=100&page=1']: firstPage,
     ['GET ' + pull + '/reviews?per_page=100&page=2']: secondPage,
   })
-  assert.equal(await run(env, event, () => answer()), 'posted')
+  assert.equal(await run(env, event, () => answer([])), 'clean')
   const { body } = calls.at(-1)
   firstPage.push(...Array(100).fill({ ...body, user: { login: 'dev' } }))
   secondPage.push({ ...body, user: { login: 'github-actions[bot]' } })
@@ -290,6 +312,12 @@ test('a partial GitHub file list or an oversized PR stops before inference', asy
   changed_files = 101
   await assert.rejects(run(env, event, assert.fail), /100 files/)
   assert.ok(!calls.some(c => c.method === 'POST'))
+})
+
+test('inline code preserves underscores and expressions without enabling arbitrary markup', () => {
+  const body = 'Use `pull_request` with `OLLAMA_API_KEY` when `a_b <= c && c > 0`.'
+  const [comment] = parseComments(answer([{ id: 2, body }]), buildDiff([file]).locations)
+  assert.equal(comment.body, body)
 })
 
 test('neutralizes model mentions and embedded images in fenced JSON', () => {

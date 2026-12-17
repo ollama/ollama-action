@@ -16,7 +16,8 @@ Use at most two short sentences per finding. Include the trigger, impact, and
 smallest fix. Omit the reasoning trace and any summary of the changes.
 Each added (+) or deleted (-) line starts with a unique [id]. Use that id once.
 Keep IDs out of the body. Prefer the added line that introduces the bug.
-Return only JSON like {"findings":[{"id":3,"body":"One short plain-text paragraph"}]}.
+Use backticks for identifiers and short code snippets. Skip headings and links.
+Return only JSON like {"findings":[{"id":3,"body":"One short paragraph"}]}.
 If there are no actionable findings, return {"findings":[]}.`
 
 // Assign short IDs so the model never needs to calculate line numbers or supply paths.
@@ -79,6 +80,14 @@ export function reviewConfig(env, security = false) {
   }
 }
 
+// Preserve inline code. Escape other model-supplied markup, links and mentions.
+function formatComment(body) {
+  return body.trim().replace(/\s+/g, ' ').split(/((?<!`)`[^`]+`(?!`))/)
+    .map((part, i) => i % 2 ? part : part.replace(/([\\<>&\[\]`*_~|])/g, '\\$1')
+      .replaceAll('@', '@\u200b').replaceAll('://', ':\u200b//'))
+    .join('')
+}
+
 export function parseComments(content, locations) {
   let findings
   try {
@@ -97,9 +106,6 @@ export function parseComments(content, locations) {
       throw new Error('Invalid finding or changed line ID. No comments posted.')
     }
     seen.add(id)
-    // Keep model text to a single paragraph. Disable mentions, images, links and HTML.
-    const text = body.trim().replace(/\s+/g, ' ').replace(/([\\<>&\[\]`*_~|])/g, '\\$1')
-      .replaceAll('@', '@\u200b').replaceAll('://', ':\u200b//')
-    return { ...location, body: text }
+    return { ...location, body: formatComment(body) }
   })
 }
