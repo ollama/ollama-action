@@ -11,16 +11,8 @@ permissions:
 
 jobs:
   review:
-    if: >-
-      (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) ||
-      (github.event.issue.pull_request &&
-       (github.event.comment.body == '@ollama review' || github.event.comment.body == '@ollama security'))
     runs-on: ubuntu-latest
-    concurrency:
-      group: ollama-${{ github.event.comment.body == '@ollama security' && 'security' || 'review' }}-${{ github.event.pull_request.number || github.event.issue.number }}
-      # The action checks comment permissions after the job starts.
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
-      - uses: ollama/ollama-action@v1
+      - uses: ollama/ollama-action@v0.1.0
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}

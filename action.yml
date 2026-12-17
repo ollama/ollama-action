@@ -17,23 +17,28 @@ inputs:
 outputs:
   status:
     description: posted, clean, skipped, stale, or already-reviewed.
-    value: ${{ steps.review.outputs.status }}
+    value: ${{ steps.review.outcome == 'skipped' && 'skipped' || steps.review.outputs.status }}
 
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+    # Skip setup for unrelated comments. The reviewer checks the exact command and write access.
+    - id: setup
+      if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '@ollama '))
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
         node-version: "24"
         package-manager-cache: false
 
     - name: Install dependencies
+      if: steps.setup.outcome == 'success'
       shell: bash
       working-directory: ${{ github.action_path }}
       run: npm ci --ignore-scripts --no-audit --no-fund
 
     - name: Review pull request
       id: review
+      if: steps.setup.outcome == 'success'
       shell: bash
       working-directory: ${{ github.action_path }}
       env:

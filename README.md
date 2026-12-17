@@ -1,67 +1,74 @@
 # Ollama Action
 
-Review pull requests with [Ollama](https://ollama.com).
+Review pull requests for bugs and regressions with [Ollama](https://ollama.com).
 
 ## Get started
 
-1. [Create an Ollama API key](https://ollama.com/settings/keys) and save it as a [GitHub Actions secret](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets#creating-secrets-for-a-repository) named `OLLAMA_API_KEY`.
-2. Copy [ollama.yml](examples/ollama.yml) to `.github/workflows/ollama.yml` and commit it to your default branch.
+[Create an Ollama API key](https://ollama.com/settings/keys) and save it as a [GitHub Actions secret](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets#creating-secrets-for-a-repository) named `OLLAMA_API_KEY`.
 
-> [!NOTE]
-> Until `v1` is published, replace `@v1` in the examples with `@` followed by the action's full commit SHA.
-
-<details>
-<summary>Set up with the GitHub CLI</summary>
-
-After the `v1` release, run this from the root of your repository with the [GitHub CLI](https://cli.github.com/manual/gh_secret_set) installed and signed in.
+With the [GitHub CLI](https://cli.github.com/manual/gh_secret_set), run this in your repository and paste the key when prompted.
 
 ```sh
-test ! -e .github/workflows/ollama.yml &&
-  curl -fsSL --create-dirs -o .github/workflows/ollama.yml \
-    https://raw.githubusercontent.com/ollama/ollama-action/v1/examples/ollama.yml &&
-  gh secret set OLLAMA_API_KEY
+gh secret set OLLAMA_API_KEY
 ```
 
-Paste your key when prompted, then commit the workflow. If the file already exists, the command leaves it and your secret unchanged.
-
-</details>
-
-<details>
-<summary>Already have a pull request workflow?</summary>
-
-For automatic reviews, give your job `pull-requests: write` permission and add this step.
+In an existing `pull_request` workflow, add this step to a job with `pull-requests: write` permission.
 
 ```yaml
-- uses: ollama/ollama-action@v1
+- uses: ollama/ollama-action@v0.1.0
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
 
-</details>
+### Full workflow
+
+For automatic reviews and both comment commands, save [this workflow](examples/ollama.yml) as `.github/workflows/ollama.yml` on your default branch.
+
+```yaml
+name: Ollama review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ollama/ollama-action@v0.1.0
+        with:
+          ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
+```
 
 ## How reviews work
 
-The [starter workflow](examples/ollama.yml) reviews pull requests when you open or reopen them, mark them ready for review, or push new commits. A new push cancels the previous code review if it's still running.
+The starter workflow runs one code review when you open or reopen a PR, mark it ready for review, or push new commits. Ollama leaves inline comments or reports **No findings** in the Actions summary.
 
-Ollama leaves inline comments without blocking the merge. If it finds nothing, you'll see **No findings** in the Actions summary.
-
-If you have write access, you can post either comment on a PR. PRs from forks are reviewed only on request.
+Anyone with write access can request a review in a PR comment. Security reviews and reviews of PRs from forks run only on request.
 
 | Comment | Action |
 | --- | --- |
 | `@ollama review` | Review the current PR. |
-| `@ollama security` | Check the current PR for security and privacy issues. |
+| `@ollama security` | Check for security and privacy issues with [GLM-5.4](https://ollama.com/library/glm-5.4). |
 
-## Customize your reviews
+GitHub starts a job for every new issue or PR comment. Ollama ignores unrelated comments. To use just one trigger, choose [automatic reviews only](examples/review.yml) or [reviews by comment only](examples/on-demand.yml).
 
-Automatic reviews and `@ollama review` check for bugs and regressions by default. Use `model` to choose a [cloud model](https://ollama.com/search?c=cloud) and `prompt` to change what Ollama looks for.
+## Customize reviews
 
-`@ollama security` always uses [GLM-5.4](https://ollama.com/library/glm-5.4) with the prompt below. To run it automatically alongside the code review, add this step to the starter workflow.
+Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to customize automatic reviews and `@ollama review`.
+
+<details>
+<summary>Run security reviews automatically</summary>
+
+Replace the original step with this one to use the same model and prompt as `@ollama security`. To run both reviews, add it as a second step in the [automatic review workflow](examples/review.yml).
 
 ```yaml
-- name: Security review
-  if: github.event_name == 'pull_request'
-  uses: ollama/ollama-action@v1
+- uses: ollama/ollama-action@v0.1.0
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     model: glm-5.4
@@ -70,7 +77,7 @@ Automatic reviews and `@ollama review` check for bugs and regressions by default
       Check permissions, isolation between users, and private data in logs or responses.
 ```
 
-If you only need one way to start reviews, use [automatic reviews only](examples/review.yml) or [reviews by comment only](examples/on-demand.yml).
+</details>
 
 ## What does Ollama see?
 

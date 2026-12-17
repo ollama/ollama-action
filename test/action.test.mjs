@@ -33,6 +33,12 @@ const pull = github + '/pulls/42'
 const finding = { id: 2, body: 'fib(1) returns -1. Restore the base case.' }
 const answer = (findings = [finding]) => JSON.stringify({ findings })
 
+test('the README matches the starter workflow in examples/ollama.yml', async () => {
+  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
+  const starter = await readFile(new URL('../examples/ollama.yml', import.meta.url), 'utf8')
+  assert.ok(readme.includes('```yaml\n' + starter + '```'))
+})
+
 function mockGitHub(t, overrides = {}) {
   const calls = []
   const routes = {
