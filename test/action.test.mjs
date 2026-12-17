@@ -111,14 +111,18 @@ test('a prompt replaces the default focus and keeps the review format', () => {
   assert.match(custom.prompt, /Return only JSON/)
 })
 
-test('automatic reviews skip drafts, forks, bots and closed requests', async t => {
+test('automatic reviews skip drafts, forks, bots and closed requests before requiring a key', async t => {
   let current
+  const withoutKey = { ...env, OLLAMA_API_KEY: '' }
   const calls = mockGitHub(t, { ['GET ' + pull]: () => current })
   for (const patch of [{ draft: true }, { head: { repo: { full_name: 'fork/repo' } } },
     { user: { type: 'Bot' } }, { state: 'closed' }]) {
     current = { ...pr, ...patch }
     assert.equal(await run(env, event, assert.fail), 'skipped')
+    assert.equal(await run(withoutKey, { ...event, pull_request: current }, assert.fail), 'skipped')
   }
+  current = pr
+  await assert.rejects(run(withoutKey, event, assert.fail), /ollama_api_key/)
   assert.ok(calls.every(c => c.url === pull))
   await assert.rejects(run({ ...env, GITHUB_EVENT_NAME: 'pull_request_target' }, event, assert.fail), /pull_request/)
 })

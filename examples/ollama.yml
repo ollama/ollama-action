@@ -13,6 +13,6 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: ollama/ollama-action@v0.1.0
+      - uses: ollama/ollama-action@80995d2078ac820b9ca97ca255228c4a50029e56
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
