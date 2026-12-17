@@ -67,7 +67,14 @@ Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to cus
 <details>
 <summary>Approve clean pull requests</summary>
 
-Set `approve_on_clean: true` under `with` to submit a GitHub approval when an automatic review finds no issues. Forks and reviews requested by comment never receive automatic approvals.
+Approvals are off by default. To approve a PR when an automatic review finds no issues, use this step. Forks and reviews requested by comment never receive automatic approvals.
+
+```yaml
+- uses: ollama/ollama-action@f196c990aca847acfa3efc3a3e0a4f98aa401873
+  with:
+    ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
+    approve: true
+```
 
 The built-in bot needs **Allow GitHub Actions to create and approve pull requests** under **Settings → Actions → General → Workflow permissions**. This [repository setting](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests) applies to all workflows with pull request write access.
 
@@ -88,7 +95,7 @@ Replace the original step with this one to use the same model and prompt as `@ol
       Check permissions, isolation between users, and private data in logs or responses.
 ```
 
-The [combined workflow](examples/review-and-security.yml) runs both reviews and approves only when both are clean. Remove `approve_on_clean` to keep reviews advisory.
+The [combined workflow](examples/review-and-security.yml) approves a PR only when both reviews find no issues. Remove `approve` to keep reviews advisory.
 
 </details>
 

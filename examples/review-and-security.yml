@@ -12,16 +12,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: review
-        uses: ollama/ollama-action@v0.1.1
+        uses: ollama/ollama-action@f196c990aca847acfa3efc3a3e0a4f98aa401873
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 
       - name: Security review
-        uses: ollama/ollama-action@v0.1.1
+        uses: ollama/ollama-action@f196c990aca847acfa3efc3a3e0a4f98aa401873
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
           model: glm-5.4
           prompt: |
             Report only security and privacy issues introduced by this change.
             Check permissions, isolation between users, and private data in logs or responses.
-          approve_on_clean: ${{ steps.review.outputs.status == 'clean' }}
+          approve: ${{ steps.review.outputs.status == 'clean' }}
