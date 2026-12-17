@@ -1,0 +1,28 @@
+name: Ollama review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       !github.event.pull_request.draft &&
+       github.event.pull_request.user.type != 'Bot') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.comment.user.type != 'Bot' &&
+       (github.event.comment.body == '@ollama review' || github.event.comment.body == '@ollama security'))
+    runs-on: ubuntu-latest
+    concurrency: ollama-${{ github.event.comment.body == '@ollama security' && 'security' || 'review' }}-${{ github.event.pull_request.number || github.event.issue.number }}
+    steps:
+      - uses: ollama/ollama-action@v1
+        with:
+          ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
