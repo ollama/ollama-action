@@ -15,7 +15,7 @@ gh secret set OLLAMA_API_KEY
 In an existing `pull_request` workflow, add this step to a dedicated job with `pull-requests: write` permission. Keep the job separate from steps that run PR code.
 
 ```yaml
-- uses: ollama/ollama-action@v0.1.1
+- uses: ollama/ollama-action@v0.1.2
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -40,7 +40,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: ollama/ollama-action@v0.1.1
+      - uses: ollama/ollama-action@v0.1.2
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -70,7 +70,7 @@ Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to cus
 Approvals are off by default. To approve a PR when an automatic review finds no issues, use this step. Forks and reviews requested by comment never receive automatic approvals.
 
 ```yaml
-- uses: ollama/ollama-action@f196c990aca847acfa3efc3a3e0a4f98aa401873
+- uses: ollama/ollama-action@v0.1.2
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     approve: true
@@ -86,7 +86,7 @@ The built-in bot needs **Allow GitHub Actions to create and approve pull request
 Replace the original step with this one to use the same model and prompt as `@ollama security`.
 
 ```yaml
-- uses: ollama/ollama-action@v0.1.1
+- uses: ollama/ollama-action@v0.1.2
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     model: glm-5.4

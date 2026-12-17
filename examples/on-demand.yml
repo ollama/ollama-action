@@ -11,6 +11,6 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: ollama/ollama-action@v0.1.1
+      - uses: ollama/ollama-action@v0.1.2
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
