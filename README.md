@@ -15,7 +15,7 @@ gh secret set OLLAMA_API_KEY
 In an existing `pull_request` workflow, add this step to a dedicated job with `pull-requests: write` permission. Keep the job separate from steps that run PR code.
 
 ```yaml
-- uses: ollama/ollama-action@6b81f22d17f1c97ea774f0e5936443237da04510
+- uses: ollama/ollama-action@803f4b5c3a35994de0e83f03807372886cecff3e
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -40,7 +40,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: ollama/ollama-action@6b81f22d17f1c97ea774f0e5936443237da04510
+      - uses: ollama/ollama-action@803f4b5c3a35994de0e83f03807372886cecff3e
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -49,7 +49,7 @@ jobs:
 
 The starter workflow runs one code review when you open or reopen a PR, mark it ready for review, or push new commits.
 
-Ollama comments directly on the lines it flags. If it finds no issues, it leaves a friendly “Looks good to me 👍” comment. This doesn't count as a GitHub approval.
+Ollama comments directly on the lines it flags. If it finds no issues, it stays quiet by default.
 
 Anyone with write access can request a review in a PR comment. Security reviews and reviews of PRs from forks run only on request.
 
@@ -62,7 +62,16 @@ GitHub starts a job for every new issue or PR comment. Ollama ignores unrelated 
 
 ## Customize reviews
 
-Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to customize automatic reviews and `@ollama review`. Set `comment_on_clean: false` to stay quiet when there are no findings.
+Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to customize automatic reviews and `@ollama review`.
+
+<details>
+<summary>Approve clean pull requests</summary>
+
+Set `approve_on_clean: true` under `with` to submit a GitHub approval when an automatic review finds no issues. Forks and reviews requested by comment never receive automatic approvals.
+
+The built-in bot needs **Allow GitHub Actions to create and approve pull requests** under **Settings → Actions → General → Workflow permissions**. This [repository setting](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests) applies to all workflows with pull request write access.
+
+</details>
 
 <details>
 <summary>Run security reviews automatically</summary>
@@ -70,7 +79,7 @@ Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to cus
 Replace the original step with this one to use the same model and prompt as `@ollama security`.
 
 ```yaml
-- uses: ollama/ollama-action@6b81f22d17f1c97ea774f0e5936443237da04510
+- uses: ollama/ollama-action@803f4b5c3a35994de0e83f03807372886cecff3e
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     model: glm-5.4
@@ -79,7 +88,7 @@ Replace the original step with this one to use the same model and prompt as `@ol
       Check permissions, isolation between users, and private data in logs or responses.
 ```
 
-To run [both reviews](examples/review-and-security.yml), use the combined workflow. It posts one thumbs-up when both reviews are clean.
+The [combined workflow](examples/review-and-security.yml) runs both reviews and approves only when both are clean. Remove `approve_on_clean` to keep reviews advisory.
 
 </details>
 
