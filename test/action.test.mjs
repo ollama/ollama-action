@@ -18,6 +18,7 @@ const pr = {
   base: { sha: 'def' }, user: { login: 'dev' },
 }
 const event = { number: 42, pull_request: pr }
+const approving = { ...env, APPROVE_ON_CLEAN: 'true' }
 const commentEnv = { ...env, GITHUB_EVENT_NAME: 'issue_comment' }
 const commentEvent = body => ({
   action: 'created', issue: { number: 42, pull_request: {} },
@@ -60,9 +61,9 @@ function mockGitHub(t, overrides = {}) {
   return calls
 }
 
-test('findings appear inline with the Ollama logo and no review summary', async t => {
+test('findings appear inline without branding, a summary or an approval', async t => {
   const calls = mockGitHub(t)
-  const status = await run({ ...env, REVIEW_PROMPT: 'Check edge cases.' }, event, input => {
+  const status = await run({ ...approving, REVIEW_PROMPT: 'Check edge cases.' }, event, input => {
     assert.equal(input.host, 'https://ollama.com')
     assert.equal(input.apiKey, 'ollama-secret')
     assert.equal(input.model, 'deepseek-v4.1-flash:1214')
@@ -81,11 +82,10 @@ test('findings appear inline with the Ollama logo and no review summary', async 
   assert.equal(post.commit_id, pr.head.sha)
   const [{ body, ...location }] = post.comments
   assert.deepEqual(location, { path: 'fib.py', line: 2, side: 'RIGHT' })
-  assert.match(body, /<img src="https:\/\/avatars\.githubusercontent\.com\/u\/151674099\?v=4" alt="Ollama"/)
-  assert.ok(body.endsWith(finding.body))
+  assert.equal(body.replace(/^<!-- ollama\/ollama-action:[a-f0-9]+ -->\n\n/, ''), finding.body)
 })
 
-test('a clean review leaves a friendly comment without formally approving the PR', async t => {
+test('a clean review stays quiet by default', async t => {
   const calls = mockGitHub(t)
   const status = await run({ ...env, OLLAMA_MODEL: 'inkling-2-small:cloud' }, event, input => {
     assert.equal(input.host, 'https://ollama.com')
@@ -93,21 +93,34 @@ test('a clean review leaves a friendly comment without formally approving the PR
     return answer([])
   })
   assert.equal(status, 'clean')
-  const posts = calls.filter(c => c.method === 'POST')
-  assert.equal(posts.length, 1)
-  const post = posts[0].body
-  assert.equal(post.event, 'COMMENT')
-  assert.equal(post.commit_id, pr.head.sha)
-  assert.match(post.body, /alt="Ollama".*> Looks good to me 👍$/)
-  assert.doesNotMatch(post.body, /inkling|Ollama review/)
-  assert.equal(post.comments, undefined)
+  assert.ok(!calls.some(c => c.method === 'POST'))
 })
 
-test('a security command limits its clean verdict to security', async t => {
-  const calls = mockGitHub(t, { ['GET ' + github + '/collaborators/dev/permission']: { permission: 'write' } })
-  assert.equal(await run(commentEnv, commentEvent('@ollama security'), () => answer([])), 'clean')
-  assert.match(calls.at(-1).body.body, /No security issues found. 👍$/)
-  assert.equal(calls.at(-1).body.event, 'COMMENT')
+test('opt-in approval is a native review with no body, once per commit', async t => {
+  const reviews = []
+  const calls = mockGitHub(t, { ['GET ' + pull + '/reviews?per_page=100&page=1']: reviews })
+  assert.equal(await run(approving, event, () => answer([])), 'clean')
+  reviews.push({ commit_id: pr.head.sha, state: 'APPROVED', user: { login: 'github-actions[bot]' } })
+  assert.equal(await run(approving, event, () => answer([])), 'clean')
+  const posts = calls.filter(c => c.method === 'POST')
+  assert.equal(posts.length, 1)
+  assert.deepEqual(posts[0].body, { commit_id: pr.head.sha, event: 'APPROVE' })
+})
+
+test('comment commands never approve a PR, even with approvals enabled', async t => {
+  let current = pr
+  const calls = mockGitHub(t, {
+    ['GET ' + pull]: () => current,
+    ['GET ' + github + '/collaborators/dev/permission']: { permission: 'write' },
+  })
+  for (const repo of ['org/repo', 'outside/fork']) {
+    current = { ...pr, head: { ...pr.head, repo: { full_name: repo } } }
+    for (const command of ['@ollama review', '@ollama security']) {
+      const request = { ...commentEnv, APPROVE_ON_CLEAN: 'true' }
+      assert.equal(await run(request, commentEvent(command), () => answer([])), 'clean')
+    }
+  }
+  assert.ok(!calls.some(c => c.method === 'POST'))
 })
 
 test('the cloud endpoint is fixed and requires a key and valid model name', () => {
@@ -136,7 +149,7 @@ test('automatic reviews skip drafts, forks, bots and closed requests before requ
   for (const patch of [{ draft: true }, { head: { repo: { full_name: 'fork/repo' } } },
     { user: { type: 'Bot' } }, { state: 'closed' }]) {
     current = { ...pr, ...patch }
-    assert.equal(await run(env, event, assert.fail), 'skipped')
+    assert.equal(await run(approving, event, assert.fail), 'skipped')
     assert.equal(await run(withoutKey, { ...event, pull_request: current }, assert.fail), 'skipped')
   }
   current = pr
@@ -225,7 +238,7 @@ test('the Actions summary reports completed reviews without exposing code or fin
   const dir = await mkdtemp(join(tmpdir(), 'ollama-summary-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, 'summary')
-  const workflow = { ...env, GITHUB_STEP_SUMMARY: file, COMMENT_ON_CLEAN: 'false' }
+  const workflow = { ...env, GITHUB_STEP_SUMMARY: file }
   const calls = mockGitHub(t, { ['GET ' + github + '/collaborators/dev/permission']: { permission: 'admin' } })
   assert.equal(await run(workflow, { ...event, action: 'synchronize' }, () => answer([])), 'clean')
   assert.equal(calls.filter(c => c.method === 'POST').length, 0)
@@ -236,15 +249,20 @@ test('the Actions summary reports completed reviews without exposing code or fin
     '**Ollama security review** for #42 · `glm-5.4` · 1 comment\n')
 })
 
-test('clean reviews post once per commit and configuration without revealing instructions', async t => {
+test('inline reviews post once per commit and configuration without revealing instructions', async t => {
   const reviews = []
-  const calls = mockGitHub(t, { ['GET ' + pull + '/reviews?per_page=100&page=1']: reviews })
+  const calls = mockGitHub(t, {
+    ['GET ' + pull + '/reviews?per_page=100&page=1']: reviews,
+    ['GET ' + pull + '/reviews/1/comments']: () => reviews[0].comments,
+    ['GET ' + pull + '/reviews/2/comments']: () => reviews[1].comments,
+    ['GET ' + pull + '/reviews/3/comments']: () => reviews[2].comments,
+  })
   const custom = { ...env, OLLAMA_MODEL: 'glm-5.4', REVIEW_PROMPT: 'Only report security issues.' }
   for (const config of [env, { ...env, OLLAMA_MODEL: 'glm-5.4' }, custom]) {
-    assert.equal(await run(config, event, () => answer([])), 'clean')
+    assert.equal(await run(config, event, () => answer()), 'posted')
     const { body } = calls.at(-1)
-    assert.doesNotMatch(body.body, /Only report security issues/)
-    reviews.push({ ...body, user: { login: 'github-actions[bot]' } })
+    assert.doesNotMatch(JSON.stringify(body), /Only report security issues/)
+    reviews.push({ ...body, id: reviews.length + 1, user: { login: 'github-actions[bot]' } })
     assert.equal(await run(config, event, assert.fail), 'already-reviewed')
   }
   const same = { ...custom, OLLAMA_MODEL: 'glm-5.4:cloud', REVIEW_PROMPT: custom.REVIEW_PROMPT + '  ' }
@@ -255,10 +273,10 @@ test('a newer push before, during, or after fetching the patch prevents stale re
   let reads, changeAt
   const calls = mockGitHub(t, { ['GET ' + pull]: () =>
     ++reads >= changeAt ? { ...pr, head: { ...pr.head, sha: 'new' } } : pr })
-  const review = t.mock.fn(() => answer())
+  const review = t.mock.fn(() => answer([]))
   for (changeAt of [1, 2, 3]) {
     reads = 0
-    assert.equal(await run(env, event, review), 'stale')
+    assert.equal(await run(approving, event, review), 'stale')
   }
   assert.equal(review.mock.callCount(), 1)
   assert.ok(!calls.some(c => c.method === 'POST'))
@@ -271,8 +289,8 @@ test('a prior review by the Actions bot skips inference, even on a second page',
     ['GET ' + pull + '/reviews?per_page=100&page=1']: firstPage,
     ['GET ' + pull + '/reviews?per_page=100&page=2']: secondPage,
   })
-  assert.equal(await run(env, event, () => answer([])), 'clean')
-  const { body } = calls.at(-1)
+  assert.equal(await run(env, event, () => answer()), 'posted')
+  const body = { commit_id: pr.head.sha, body: calls.at(-1).body.comments[0].body }
   firstPage.push(...Array(100).fill({ ...body, user: { login: 'dev' } }))
   secondPage.push({ ...body, user: { login: 'github-actions[bot]' } })
   calls.length = 0
@@ -283,7 +301,7 @@ test('a prior review by the Actions bot skips inference, even on a second page',
 test('an invalid review never posts or echoes the raw response', async t => {
   const calls = mockGitHub(t)
   for (const reply of ['private text', '{}', answer([{ id: 99, body: 'private text' }]), answer([finding, finding])]) {
-    await assert.rejects(run(env, event, () => reply), error => !error.message.includes('private text'))
+    await assert.rejects(run(approving, event, () => reply), error => !error.message.includes('private text'))
   }
   assert.ok(!calls.some(c => c.method === 'POST'))
 })

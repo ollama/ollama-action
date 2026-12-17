@@ -13,9 +13,9 @@ inputs:
     description: Ollama model. Defaults to deepseek-v4.1-flash:1214.
   prompt:
     description: What Ollama should look for. Defaults to bugs and regressions.
-  comment_on_clean:
-    description: Leave a friendly comment when the review finds no issues.
-    default: "true"
+  approve_on_clean:
+    description: Approve a same-repository pull request when the automatic review finds no issues.
+    default: "false"
 
 outputs:
   status:
@@ -49,5 +49,5 @@ runs:
         OLLAMA_API_KEY: ${{ inputs.ollama_api_key }}
         OLLAMA_MODEL: ${{ inputs.model }}
         REVIEW_PROMPT: ${{ inputs.prompt }}
-        COMMENT_ON_CLEAN: ${{ inputs.comment_on_clean }}
+        APPROVE_ON_CLEAN: ${{ inputs.approve_on_clean }}
       run: node index.mjs

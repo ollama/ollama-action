@@ -3,8 +3,6 @@ import { appendFile, readFile } from 'node:fs/promises'
 import { runPi } from './pi.mjs'
 import { buildDiff, reviewConfig, parseComments } from './review.mjs'
 
-const logo = '<img src="https://avatars.githubusercontent.com/u/151674099?v=4" alt="Ollama" width="20" height="20" align="absmiddle">'
-
 async function request(url, token, body) {
   const response = await fetch(url, {
     method: body ? 'POST' : 'GET',
@@ -57,10 +55,15 @@ export async function run(env, event, review = runPi) {
   const config = reviewConfig(env, security)
   const key = hash('sha256', config.model + '\n' + config.prompt)
   const marker = `<!-- ollama/ollama-action:${key} -->`
+  let approved = false
   for (let page = 1; ; page++) {
     const reviews = await github(path + '/reviews?per_page=100&page=' + page)
     for (const previous of reviews) {
       if (previous.commit_id !== sha || previous.user?.login !== 'github-actions[bot]') continue
+      if (previous.state === 'APPROVED') {
+        approved = true
+        continue
+      }
       if (previous.body?.startsWith(marker)) return 'already-reviewed'
       // Inline-only reviews carry the marker in their comments, without a summary card.
       if (!previous.body) {
@@ -84,20 +87,15 @@ export async function run(env, event, review = runPi) {
 
   const comments = parseComments(await review({ ...config, diff: text }), locations)
   if (!await current()) return 'stale'
-  const message = body => marker + '\n\n' + logo + ' ' + body
   if (comments.length) {
     await github(path + '/reviews', {
       commit_id: sha,
       event: 'COMMENT',
       body: '',
-      comments: comments.map(c => ({ ...c, body: message(c.body) })),
+      comments: comments.map(c => ({ ...c, body: marker + '\n\n' + c.body })),
     })
-  } else if (env.COMMENT_ON_CLEAN !== 'false') {
-    await github(path + '/reviews', {
-      commit_id: sha,
-      event: 'COMMENT',
-      body: message(security ? 'No security issues found. 👍' : 'Looks good to me 👍'),
-    })
+  } else if (env.APPROVE_ON_CLEAN === 'true' && env.GITHUB_EVENT_NAME === 'pull_request' && !approved) {
+    await github(path + '/reviews', { commit_id: sha, event: 'APPROVE' })
   }
   if (env.GITHUB_STEP_SUMMARY) {
     const title = security ? 'Ollama security review' : 'Ollama review'
