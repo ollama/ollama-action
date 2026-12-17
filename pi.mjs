@@ -12,8 +12,8 @@ export async function runPi({ host, model, apiKey, prompt, diff }) {
       baseUrl: host + '/v1',
       api: 'openai-completions',
       apiKey: '$OLLAMA_API_KEY',
-      compat: { maxTokensField: 'max_tokens', supportsStore: false },
-      models: [{ id: model, maxTokens: 4096 }],
+      compat: { supportsStore: false },
+      models: [{ id: model }],
     }
     await writeFile(join(dir, 'models.json'), JSON.stringify({ providers: { ollama } }))
     await writeFile(join(dir, 'settings.json'), JSON.stringify({
@@ -23,6 +23,7 @@ export async function runPi({ host, model, apiKey, prompt, diff }) {
     const args = [
       '--print', '--provider', 'ollama', '--model', model, '--system-prompt', prompt,
       '--no-session', '--no-tools', '--no-extensions', '--no-skills', '--no-prompt-templates',
+      '--extension', join(import.meta.dirname, 'ollama-request.mjs'),
       '--no-context-files', '--no-approve', '--offline',
     ]
     const options = {
@@ -37,7 +38,7 @@ export async function runPi({ host, model, apiKey, prompt, diff }) {
           // Pi errors can include source text. Only report known failure categories.
           if (!error) return resolve(stdout)
           if (error.killed) return reject(new Error('Pi timed out after five minutes.'))
-          if (/truncated/i.test(stderr)) return reject(new Error('Pi reached the output limit.'))
+          if (/truncated/i.test(stderr)) return reject(new Error('Ollama returned an incomplete review. No comments posted.'))
           reject(new Error('Pi could not finish the review. Check Ollama connectivity, model, and credentials.'))
         })
       child.stdin.on('error', () => reject(new Error('Could not pass the diff to Pi.')))

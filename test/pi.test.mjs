@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { runPi } from '../pi.mjs'
 
 // Use the real pinned Pi CLI against a loopback stand-in for Ollama's /v1 API.
-test('Pi sends a tool-free review to Ollama and rejects a truncated reply', async t => {
+test('Pi sends no tools or token cap to Ollama and rejects a truncated reply', async t => {
   const calls = []
   let finish = 'stop'
   const server = createServer(async (req, res) => {
@@ -28,13 +28,16 @@ test('Pi sends a tool-free review to Ollama and rejects a truncated reply', asyn
   assert.equal(path, '/v1/chat/completions')
   assert.equal(auth, 'Bearer test-key')
   assert.equal(body.model, input.model)
-  assert.equal(body.tools, undefined)
-  assert.equal(body.max_tokens, 4096)
   assert.match(body.messages[0].content, /Look for bugs/)
   assert.ok(JSON.stringify(body.messages[1]).includes('[1] +code'))
-  assert.doesNotMatch(JSON.stringify(body), /test-key/)
 
   finish = 'length'
-  await assert.rejects(runPi({ ...input, model: 'glm-5.4' }), /output limit/)
+  await assert.rejects(runPi({ ...input, model: 'glm-5.4' }), /incomplete review/)
   assert.equal(calls[1].body.model, 'glm-5.4')
+  for (const { body } of calls) {
+    assert.equal(body.tools, undefined)
+    assert.equal(body.max_tokens, undefined)
+    assert.equal(body.max_completion_tokens, undefined)
+    assert.doesNotMatch(JSON.stringify(body), /test-key/)
+  }
 })
