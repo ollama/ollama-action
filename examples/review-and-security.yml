@@ -12,12 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: review
-        uses: ollama/ollama-action@v0.1.3
+        uses: ollama/ollama-action@v0.1.4
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 
       - name: Security review
-        uses: ollama/ollama-action@v0.1.3
+        uses: ollama/ollama-action@v0.1.4
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
           model: glm-5.4

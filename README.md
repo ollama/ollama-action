@@ -15,7 +15,7 @@ gh secret set OLLAMA_API_KEY
 In an existing `pull_request` workflow, add this step to a dedicated job with `pull-requests: write` permission. Keep the job separate from steps that run PR code.
 
 ```yaml
-- uses: ollama/ollama-action@v0.1.3
+- uses: ollama/ollama-action@v0.1.4
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -40,7 +40,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: ollama/ollama-action@v0.1.3
+      - uses: ollama/ollama-action@v0.1.4
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -70,7 +70,7 @@ Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to cus
 Approvals are off by default. To approve a PR when an automatic review finds no issues, use this step. Forks and reviews requested by comment never receive automatic approvals.
 
 ```yaml
-- uses: ollama/ollama-action@v0.1.3
+- uses: ollama/ollama-action@v0.1.4
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     approve: true
@@ -86,7 +86,7 @@ The built-in bot needs **Allow GitHub Actions to create and approve pull request
 Replace the original step with this one to use the same model and prompt as `@ollama security`.
 
 ```yaml
-- uses: ollama/ollama-action@v0.1.3
+- uses: ollama/ollama-action@v0.1.4
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     model: glm-5.4
@@ -110,7 +110,9 @@ The action skips drafts, bot-authored pull requests, binary files, and metadata-
 
 The action reads every page of changed files and uses GitHub’s full diff to recover missing patches. GitHub [lists up to 3,000 files per PR](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files).
 
-Large reviews use separate model requests for batches of about 256 KB. The action keeps files together when possible, but the model can miss connections between batches.
+For large PRs, the action sends about 256 KB of changes to Ollama at a time. It keeps files together when possible, but the model can miss connections between batches.
+
+The action waits up to 15 minutes for a response to start or resume. To limit the total review time, set [`timeout-minutes`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes) on the GitHub Actions job.
 
 Ollama posts one review with up to five inline comments. If GitHub can’t provide the full set of text changes or any batch fails, the action fails without posting a review or approving the PR.
 

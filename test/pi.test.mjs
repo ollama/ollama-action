@@ -1,8 +1,29 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { runPi } from '../pi.mjs'
+
+test('slow batches can keep streaming, but a stalled connection fails safely', async t => {
+  let stderr
+  t.mock.method(childProcess, 'execFile', (_path, _args, options, done) => {
+    assert.equal(options.timeout, undefined)
+    const settings = JSON.parse(readFileSync(join(options.cwd, 'settings.json'), 'utf8'))
+    assert.equal(settings.httpIdleTimeoutMs, 15 * 60_000)
+    const stdin = new PassThrough()
+    stdin.once('finish', () => done(new Error('exit 1'), '', stderr))
+    return { stdin }
+  })
+  const input = { host: 'http://127.0.0.1', model: 'test', apiKey: 'test-key', prompt: 'Review.', diff: 'private code' }
+  for (const error of ['Request timed out.', 'Body Timeout Error (UND_ERR_BODY_TIMEOUT)']) {
+    stderr = error + '\n' + input.diff
+    await assert.rejects(runPi(input), { message: 'Timed out waiting for data from Ollama. No review posted.' })
+  }
+})
 
 // Use the real pinned Pi CLI against a loopback stand-in for Ollama's /v1 API.
 test('Pi sends no tools or token cap to Ollama and rejects a truncated reply', async t => {
