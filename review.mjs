@@ -20,49 +20,127 @@ Use backticks for identifiers and short code snippets. Skip headings and links.
 Return only JSON like {"findings":[{"id":3,"body":"One short paragraph"}]}.
 If there are no actionable findings, return {"findings":[]}.`
 
-// Assign short IDs so the model never needs to calculate line numbers or supply paths.
-export function buildDiff(files) {
-  const lines = []
-  const locations = new Map()
+// Git can quote unusual pathnames using C escapes and octal UTF-8 bytes.
+function diffPath(path) {
+  path = path.replace(/\t$/, '')
+  if (path.startsWith('"') && path.endsWith('"')) {
+    const bytes = Buffer.from(path.slice(1, -1)).toString('latin1')
+    const escapes = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' }
+    path = Buffer.from(bytes.replace(/\\([0-7]{3}|.)/g, (_, code) =>
+      code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : escapes[code] ?? code), 'latin1').toString()
+  }
+  return path.slice(2) // a/ or b/
+}
+
+// Match only file headers before the first hunk. Changed lines can look like headers.
+function fullPatches(diff) {
+  const patches = new Map()
+  for (const part of ('\n' + diff).split('\ndiff --git ').slice(1)) {
+    const start = part.indexOf('\n@@ ') + 1
+    if (!start) continue
+    const paths = /\n--- (.+)\n\+\+\+ (.+)\n$/.exec(part.slice(0, start))
+    if (!paths) continue
+    const path = diffPath(paths[2] === '/dev/null' ? paths[1] : paths[2])
+    patches.set(path, part.slice(start).replace(/\n$/, ''))
+  }
+  return patches
+}
+
+function parseFile(file, patch) {
+  if (!patch?.startsWith('@@ ')) return
+  const hunks = []
+  let left, right
+  let additions = 0
+  let deletions = 0
+  for (const line of patch.split('\n')) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/.exec(line)
+    if (hunk) {
+      left = Number(hunk[1])
+      right = Number(hunk[2])
+      const header = '@@' + hunk[3]
+      hunks.push({ header, lines: [], bytes: Buffer.byteLength(header) + 1 })
+      continue
+    }
+    const current = hunks.at(-1)
+    if (!current) return
+    let location
+    if (line.startsWith(' ')) {
+      left++
+      right++
+    } else if (/^[+-]/.test(line)) {
+      const added = line[0] === '+'
+      location = { path: file.filename, side: added ? 'RIGHT' : 'LEFT', line: added ? right++ : left++ }
+      if (added) additions++
+      else deletions++
+    } else if (line === '' || line.startsWith('\\ No newline')) {
+      continue
+    } else {
+      return
+    }
+    // Allow for the newline and a five-digit [id] prefix on changed lines.
+    const bytes = Buffer.byteLength(line) + 1 + (location ? 8 : 0)
+    current.lines.push({ line, location, bytes })
+    current.bytes += bytes
+  }
+  if (additions === file.additions && deletions === file.deletions) return hunks
+}
+
+// Keep files together when possible, then split oversized files at hunk or line boundaries.
+export async function buildDiffs(files, loadDiff, targetBytes = 256_000) {
+  const batches = []
+  let patches
+  let lines = []
+  let locations = new Map()
+  let size = 0
+
+  function append(line) {
+    lines.push(line)
+    size += Buffer.byteLength(line) + 1
+  }
+
+  function flush() {
+    if (locations.size) batches.push({ text: lines.join('\n'), locations })
+    lines = []
+    locations = new Map()
+    size = 0
+  }
+
   for (const file of files) {
     if (file.additions === 0 && file.deletions === 0) continue
-    if (!file.patch?.startsWith('@@ ')) throw new Error('Missing text patch. Split the PR to review it.')
-    lines.push('File ' + JSON.stringify(file.filename))
-    let left, right
-    let additions = 0
-    let deletions = 0
-    for (const line of file.patch.split('\n')) {
-      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/.exec(line)
-      if (hunk) {
-        left = Number(hunk[1])
-        right = Number(hunk[2])
-        lines.push('@@' + hunk[3])
-      } else if (line.startsWith(' ')) {
-        left++
-        right++
-        lines.push(line)
-      } else if (/^[+-]/.test(line)) {
-        const added = line[0] === '+'
-        const id = locations.size + 1
-        locations.set(id, {
-          path: file.filename,
-          side: added ? 'RIGHT' : 'LEFT',
-          line: added ? right++ : left++,
-        })
-        if (added) additions++
-        else deletions++
-        lines.push('[' + id + '] ' + line)
+    let hunks = parseFile(file, file.patch)
+    if (!hunks) {
+      patches ??= fullPatches(await loadDiff())
+      hunks = parseFile(file, patches.get(file.filename))
+      if (!hunks) throw new Error('GitHub returned an incomplete diff. No review posted.')
+    }
+    const header = 'File ' + JSON.stringify(file.filename)
+    const fileBytes = hunks.reduce((sum, hunk) => sum + hunk.bytes, Buffer.byteLength(header) + 1)
+    if (size + fileBytes > targetBytes) flush()
+    append(header)
+    for (const hunk of hunks) {
+      if (locations.size && size + hunk.bytes > targetBytes) {
+        flush()
+        append(header)
+      }
+      append(hunk.header)
+      for (const { line, location, bytes } of hunk.lines) {
+        if (locations.size && size + bytes > targetBytes) {
+          flush()
+          append(header)
+          append(hunk.header)
+        }
+        if (location) {
+          const id = locations.size + 1
+          locations.set(id, location)
+          append('[' + id + '] ' + line)
+        } else {
+          append(line)
+        }
       }
     }
-    if (!Number.isInteger(right) || additions !== file.additions || deletions !== file.deletions) {
-      throw new Error('GitHub omitted or truncated a text patch. Split the PR to review it.')
-    }
   }
-  const text = lines.join('\n')
-  if (Buffer.byteLength(text) > 60_000) {
-    throw new Error('The annotated diff exceeds 60,000 bytes. Split the PR to review it.')
-  }
-  return { text, locations }
+  flush()
+  return batches
 }
 
 export function reviewConfig(env, security = false) {

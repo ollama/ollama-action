@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { run } from '../index.mjs'
-import { buildDiff, reviewConfig, parseComments } from '../review.mjs'
+import { buildDiffs, reviewConfig, parseComments } from '../review.mjs'
 
 const env = {
   GITHUB_REPOSITORY: 'org/repo',
@@ -31,6 +31,7 @@ const file = {
 
 const github = 'https://api.github.com/repos/org/repo'
 const pull = github + '/pulls/42'
+const filesPage = 'GET ' + pull + '/files?per_page=100&page='
 const finding = { id: 2, body: 'fib(1) returns -1. Restore the base case.' }
 const answer = (findings = [finding]) => JSON.stringify({ findings })
 
@@ -45,18 +46,20 @@ function mockGitHub(t, overrides = {}) {
   const routes = {
     ['GET ' + pull]: pr,
     ['GET ' + pull + '/reviews?per_page=100&page=1']: [],
-    ['GET ' + pull + '/files?per_page=100']: [file],
+    [filesPage + 1]: [file],
     ['POST ' + pull + '/reviews']: {},
     ...overrides,
   }
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    const route = routes[options.method + ' ' + url]
+    const diff = options.headers.Accept === 'application/vnd.github.diff'
+    const route = routes[(diff ? 'DIFF' : options.method) + ' ' + url]
     calls.push({ url, ...options, body: options.body && JSON.parse(options.body) })
     assert.ok(route, 'Unexpected request to ' + url)
     assert.equal(options.headers.Authorization, 'Bearer github-secret')
     assert.equal(options.redirect, 'error')
     assert.doesNotMatch(JSON.stringify(options), /ollama-secret/)
-    return Response.json(typeof route === 'function' ? route() : route)
+    const data = typeof route === 'function' ? route() : route
+    return diff ? new Response(data) : Response.json(data)
   })
   return calls
 }
@@ -307,42 +310,158 @@ test('an invalid review never posts or echoes the raw response', async t => {
   assert.ok(!calls.some(c => c.method === 'POST'))
 })
 
-test('IDs track both sides across hunks, context lines and files', () => {
+test('IDs track both sides across hunks, context lines and files', async () => {
   const other = { filename: 'other', additions: 1, deletions: 2,
     patch: '@@ -2,2 +2 @@\n a\n-b\n@@ -8 +7 @@\n-c\n\\ No newline at end of file\n+d' }
-  const { locations } = buildDiff([file, other])
+  const [{ locations }] = await buildDiffs([file, other], assert.fail)
   assert.deepEqual([...locations.values()].map(l => [l.path, l.line, l.side]), [
     ['fib.py', 2, 'LEFT'], ['fib.py', 2, 'RIGHT'], ['other', 3, 'LEFT'],
     ['other', 8, 'LEFT'], ['other', 7, 'RIGHT'],
   ])
 })
 
-test('binary-only changes are skipped, incomplete and oversized patches fail', () => {
-  assert.equal(buildDiff([{ additions: 0, deletions: 0 }]).text, '')
-  assert.throws(() => buildDiff([{ ...file, patch: undefined }]), /Missing text patch/)
-  assert.throws(() => buildDiff([{ ...file, additions: 3 }]), /truncated/)
-  assert.throws(() => buildDiff([{ ...file, patch: file.patch + 'x'.repeat(60_000) }]), /60,000/)
+test('binary changes are skipped and a missing or truncated patch uses the full diff once', async t => {
+  const binary = { filename: 'icon.png', additions: 0, deletions: 0 }
+  assert.deepEqual(await buildDiffs([binary], assert.fail), [])
+  const missing = { ...file, patch: undefined }
+  const truncated = { filename: 'old name', additions: 0, deletions: 2, patch: '@@ -9,2 +8,0 @@\n-one' }
+  // The original and new lines below resemble file headers but are inside a hunk.
+  const raw = [
+    'diff --git a/old name b/old name', '--- a/old name\t', '+++ /dev/null',
+    '@@ -9,2 +8,0 @@', '-one', '-two',
+    'diff --git a/fib.py b/fib.py', '--- a/fib.py', '+++ b/fib.py',
+    '@@ -2 +2 @@', '--- a/old name', '+++ b/old name', '',
+  ].join('\n')
+  const calls = mockGitHub(t, {
+    ['GET ' + pull]: { ...pr, changed_files: 3 },
+    [filesPage + 1]: [missing, binary, truncated],
+    ['DIFF ' + pull]: raw,
+  })
+  assert.equal(await run(env, event, ({ diff }) => {
+    assert.match(diff, /\[2\] \+\+\+ b\/old name/)
+    assert.doesNotMatch(diff, /icon.png/)
+    return answer([finding, { id: 4, body: 'Check deletion.' }])
+  }), 'posted')
+  assert.equal(calls.filter(c => c.headers.Accept === 'application/vnd.github.diff').length, 1)
+  assert.deepEqual(calls.at(-1).body.comments.map(({ body, ...line }) => line), [
+    { path: 'fib.py', side: 'RIGHT', line: 2 },
+    { path: 'old name', side: 'LEFT', line: 10 },
+  ])
 })
 
-test('a partial GitHub file list or an oversized PR stops before inference', async t => {
-  let changed_files = 2
-  const calls = mockGitHub(t, { ['GET ' + pull]: () => ({ ...pr, changed_files }) })
-  await assert.rejects(run(env, event, assert.fail), /incomplete file list/)
-  changed_files = 101
-  await assert.rejects(run(env, event, assert.fail), /100 files/)
+test('quoted Git paths are decoded when recovering a renamed file', async () => {
+  const name = 'café.txt'
+  const patch = 'diff --git a/old "b/caf\\303\\251.txt"\n--- a/old\n+++ "b/caf\\303\\251.txt"\n@@ -0,0 +1 @@\n+hello\n'
+  const [{ locations }] = await buildDiffs([{ filename: name, additions: 1, deletions: 0 }], () => patch)
+  assert.deepEqual(locations.get(1), { path: name, side: 'RIGHT', line: 1 })
+})
+
+test('an unrecoverable patch cannot result in a partial review or approval', async t => {
+  const calls = mockGitHub(t, {
+    ['GET ' + pull]: { ...pr, changed_files: 2 },
+    [filesPage + 1]: [file, { filename: 'missing', additions: 2, deletions: 0 }],
+    ['DIFF ' + pull]: 'diff --git a/missing b/missing\n--- /dev/null\n+++ b/missing\n@@ -0,0 +1,2 @@\n+only one',
+  })
+  await assert.rejects(run(approving, event, assert.fail), /incomplete diff/)
   assert.ok(!calls.some(c => c.method === 'POST'))
 })
 
-test('inline code preserves underscores and expressions without enabling arbitrary markup', () => {
+test('pagination includes the final file and rejects partial or repeated pages', async t => {
+  const first = Array.from({ length: 100 }, (_, i) => ({ ...file, filename: 'file-' + i }))
+  let last = []
+  const calls = mockGitHub(t, {
+    ['GET ' + pull]: { ...pr, changed_files: 101 },
+    [filesPage + 1]: first,
+    [filesPage + 2]: () => last,
+  })
+  await assert.rejects(run(env, event, assert.fail), /incomplete file list/)
+  last = [first[0]]
+  await assert.rejects(run(approving, event, assert.fail), /incomplete file list/)
+  assert.ok(!calls.some(c => c.method === 'POST'))
+  last = [file]
+  await run(env, event, () => answer([{ ...finding, id: 202 }]))
+  assert.equal(calls.at(-1).body.comments[0].path, 'fib.py')
+})
+
+test('an oversized file splits by hunk and then by line without losing either side', async () => {
+  const changes = [
+    '@@ -5,2 +5,3 @@ first', ' context', '-old', '+new', '+extra',
+    '@@ -50,3 +51,3 @@ second', '-one', '-two', '-three', '+four', '+five', '+six',
+  ]
+  const big = { filename: 'big', additions: 5, deletions: 4, patch: changes.join('\n') }
+  const [whole] = await buildDiffs([big], assert.fail)
+  const parts = await buildDiffs([big], assert.fail, 48)
+  assert.ok(parts.length > 2)
+  for (const { text, locations } of parts) {
+    assert.match(text, /^File "big"\n@@ (first|second)\n/)
+    assert.ok(locations.size > 0)
+    for (const id of locations.keys()) assert.ok(text.includes('[' + id + '] '))
+  }
+  assert.deepEqual(parts.flatMap(p => [...p.locations.values()]), [...whole.locations.values()])
+})
+
+const bigFiles = ['one', 'two', 'three'].map(filename => ({
+  filename, additions: 4, deletions: 0,
+  patch: '@@ -0,0 +1,4 @@\n+' + 'x'.repeat(135_000) + '\n+foo\n+bar\n+baz',
+}))
+
+test('large reviews combine findings into one review with at most five inline comments', async t => {
+  const calls = mockGitHub(t, {
+    ['GET ' + pull]: { ...pr, changed_files: bigFiles.length },
+    [filesPage + 1]: bigFiles,
+  })
+  let count = 0
+  const status = await run(approving, event, ({ diff }) => {
+    assert.ok(diff.startsWith('File "' + bigFiles[count++].filename + '"'))
+    assert.ok(!calls.some(c => c.method === 'POST'))
+    return answer([{ ...finding, id: 1 }, finding, { ...finding, id: 3 }])
+  })
+  assert.equal(count, 3)
+  assert.equal(status, 'posted')
+  const posts = calls.filter(c => c.method === 'POST')
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].body.event, 'COMMENT')
+  assert.equal(posts[0].body.comments.length, 5)
+  assert.deepEqual(posts[0].body.comments.map(c => c.path), ['one', 'two', 'three', 'one', 'two'])
+})
+
+test('all batches must succeed on the same commit before commenting or approving', async t => {
+  let head = pr.head
+  const calls = mockGitHub(t, {
+    ['GET ' + pull]: () => ({ ...pr, head, changed_files: bigFiles.length }),
+    [filesPage + 1]: bigFiles,
+  })
+  let count = 0
+  await assert.rejects(run(approving, event, () => ++count === 3 ? 'invalid' : answer()), /invalid review JSON/)
+  count = 0
+  assert.equal(await run(approving, event, () => {
+    if (++count === 2) head = { ...pr.head, sha: 'new' }
+    return answer([])
+  }), 'stale')
+  assert.equal(count, 2)
+  assert.ok(!calls.some(c => c.method === 'POST'))
+  head = pr.head
+  count = 0
+  assert.equal(await run(approving, event, () => {
+    count++
+    return answer([])
+  }), 'clean')
+  assert.equal(count, 3)
+  assert.deepEqual(calls.filter(c => c.method === 'POST').map(c => c.body), [{ event: 'APPROVE', commit_id: pr.head.sha }])
+})
+
+test('inline code preserves underscores and expressions without enabling arbitrary markup', async () => {
   const body = 'Use `pull_request` with `OLLAMA_API_KEY` when `a_b <= c && c > 0`.'
-  const [comment] = parseComments(answer([{ id: 2, body }]), buildDiff([file]).locations)
+  const [diff] = await buildDiffs([file], assert.fail)
+  const [comment] = parseComments(answer([{ id: 2, body }]), diff.locations)
   assert.equal(comment.body, body)
 })
 
-test('neutralizes model mentions and embedded images in fenced JSON', () => {
+test('neutralizes model mentions and embedded images in fenced JSON', async () => {
   const response = answer([{ id: 2, body: '@team\n![foo](https://example.org) <img>' }])
   const fence = String.fromCharCode(96).repeat(3)
   const json = fence + 'json\n' + response + '\n' + fence
-  const [comment] = parseComments(json, buildDiff([file]).locations)
+  const [diff] = await buildDiffs([file], assert.fail)
+  const [comment] = parseComments(json, diff.locations)
   assert.doesNotMatch(comment.body, /@team|\n|!\[|https:\/\//)
 })

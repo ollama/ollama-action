@@ -15,7 +15,7 @@ gh secret set OLLAMA_API_KEY
 In an existing `pull_request` workflow, add this step to a dedicated job with `pull-requests: write` permission. Keep the job separate from steps that run PR code.
 
 ```yaml
-- uses: ollama/ollama-action@v0.1.2
+- uses: ollama/ollama-action@v0.1.3
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -40,7 +40,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: ollama/ollama-action@v0.1.2
+      - uses: ollama/ollama-action@v0.1.3
         with:
           ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
 ```
@@ -70,7 +70,7 @@ Set [`model`](https://ollama.com/search?c=cloud) or `prompt` under `with` to cus
 Approvals are off by default. To approve a PR when an automatic review finds no issues, use this step. Forks and reviews requested by comment never receive automatic approvals.
 
 ```yaml
-- uses: ollama/ollama-action@v0.1.2
+- uses: ollama/ollama-action@v0.1.3
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     approve: true
@@ -86,7 +86,7 @@ The built-in bot needs **Allow GitHub Actions to create and approve pull request
 Replace the original step with this one to use the same model and prompt as `@ollama security`.
 
 ```yaml
-- uses: ollama/ollama-action@v0.1.2
+- uses: ollama/ollama-action@v0.1.3
   with:
     ollama_api_key: ${{ secrets.OLLAMA_API_KEY }}
     model: glm-5.4
@@ -108,7 +108,11 @@ The action sends the diff, filenames, and review instructions to [Ollama Cloud](
 
 The action skips drafts, bot-authored pull requests, binary files, and metadata-only changes. To skip automatic reviews on new commits, remove `synchronize` from [ollama.yml](examples/ollama.yml).
 
-The step fails if GitHub returns an incomplete patch, the pull request exceeds 100 files or 60,000 bytes of annotated diff, or the model returns an invalid response.
+The action reads every page of changed files and uses GitHub’s full diff to recover missing patches. GitHub [lists up to 3,000 files per PR](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files).
+
+Large reviews use separate model requests for batches of about 256 KB. The action keeps files together when possible, but the model can miss connections between batches.
+
+Ollama posts one review with up to five inline comments. If GitHub can’t provide the full set of text changes or any batch fails, the action fails without posting a review or approving the PR.
 
 | `status` output | Meaning |
 | --- | --- |

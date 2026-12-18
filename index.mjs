@@ -1,17 +1,18 @@
 import { hash } from 'node:crypto'
 import { appendFile, readFile } from 'node:fs/promises'
 import { runPi } from './pi.mjs'
-import { buildDiff, reviewConfig, parseComments } from './review.mjs'
+import { buildDiffs, reviewConfig, parseComments } from './review.mjs'
 
-async function request(url, token, body) {
+async function request(url, token, { json, accept = 'application/vnd.github+json' } = {}) {
   const response = await fetch(url, {
-    method: body ? 'POST' : 'GET',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    method: json ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + token, Accept: accept, 'Content-Type': 'application/json' },
+    body: JSON.stringify(json),
     redirect: 'error',
     signal: AbortSignal.timeout(30_000),
   })
   if (!response.ok) throw new Error('GitHub returned HTTP ' + response.status + '.')
+  if (accept === 'application/vnd.github.diff') return response.text()
   return response.json().catch(() => { throw new Error('GitHub returned invalid JSON.') })
 }
 
@@ -20,7 +21,7 @@ export async function run(env, event, review = runPi) {
   const token = env.GITHUB_TOKEN
   if (!token) throw new Error('Missing GITHUB_TOKEN.')
   const api = (env.GITHUB_API_URL || 'https://api.github.com') + '/repos/' + repo
-  const github = (path, body) => request(api + path, token, body)
+  const github = (path, options) => request(api + path, token, options)
 
   let number
   let allowFork = false
@@ -49,7 +50,6 @@ export async function run(env, event, review = runPi) {
   if (!eligible(pr)) return 'skipped'
   const sha = pr.head.sha
   if (event.pull_request && event.pull_request.head.sha !== sha) return 'stale'
-  if (pr.changed_files > 100) throw new Error('Split the PR into at most 100 files per review.')
 
   // Distinguish reviews of the same commit without publishing the prompt.
   const config = reviewConfig(env, security)
@@ -79,30 +79,49 @@ export async function run(env, event, review = runPi) {
     const latest = await github(path)
     return eligible(latest) && latest.head.sha === sha && latest.base.sha === pr.base.sha
   }
-  const files = await github(path + '/files?per_page=100')
+  const files = []
+  for (let page = 1; files.length < pr.changed_files; page++) {
+    const next = await github(path + '/files?per_page=100&page=' + page)
+    files.push(...next)
+    if (next.length < 100) break
+  }
+  if (files.length !== pr.changed_files || new Set(files.map(f => f.filename)).size !== files.length) {
+    if (!await current()) return 'stale'
+    throw new Error('GitHub returned an incomplete file list.')
+  }
+  const batches = await buildDiffs(files, () => github(path, { accept: 'application/vnd.github.diff' }))
   if (!await current()) return 'stale'
-  if (files.length !== pr.changed_files) throw new Error('GitHub returned an incomplete file list.')
-  const { text, locations } = buildDiff(files)
-  if (!text) return 'skipped'
+  if (!batches.length) return 'skipped'
 
-  const comments = parseComments(await review({ ...config, diff: text }), locations)
-  if (!await current()) return 'stale'
+  // Validate every batch before posting a single review or approving the commit.
+  const ranked = []
+  for (const [index, { text, locations }] of batches.entries()) {
+    if (batches.length > 1) console.log(`Reviewing batch ${index + 1} of ${batches.length}`)
+    const findings = parseComments(await review({ ...config, diff: text }), locations)
+    if (!await current()) return 'stale'
+    // Take each batch's top finding before taking any second findings.
+    for (const [rank, finding] of findings.entries()) (ranked[rank] ??= []).push(finding)
+  }
+  const comments = ranked.flat().slice(0, 5)
   if (comments.length) {
     await github(path + '/reviews', {
-      commit_id: sha,
-      event: 'COMMENT',
-      body: '',
-      comments: comments.map(c => ({ ...c, body: marker + '\n\n' + c.body })),
+      json: {
+        commit_id: sha,
+        event: 'COMMENT',
+        body: '',
+        comments: comments.map(c => ({ ...c, body: marker + '\n\n' + c.body })),
+      },
     })
   } else if (env.APPROVE === 'true' && env.GITHUB_EVENT_NAME === 'pull_request' && !approved) {
-    await github(path + '/reviews', { commit_id: sha, event: 'APPROVE' })
+    await github(path + '/reviews', { json: { commit_id: sha, event: 'APPROVE' } })
   }
   if (env.GITHUB_STEP_SUMMARY) {
     const title = security ? 'Ollama security review' : 'Ollama review'
     const count = comments.length
     const result = count ? count + (count === 1 ? ' comment' : ' comments') : 'No findings'
+    const coverage = batches.length > 1 ? ` · ${batches.length} batches` : ''
     await appendFile(env.GITHUB_STEP_SUMMARY,
-      `**${title}** for #${number} · \`${config.model}\` · ${result}\n`)
+      `**${title}** for #${number} · \`${config.model}\` · ${result}${coverage}\n`)
   }
   return comments.length ? 'posted' : 'clean'
 }
